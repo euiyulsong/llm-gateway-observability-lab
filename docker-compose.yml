@@ -1,0 +1,59 @@
+# Model backends + Portkey gateway + LiteLLM key-store DB.
+# Langfuse lives in docker-compose.langfuse.yml (upstream file, ports remapped).
+name: llm-gateway-lab
+
+x-gpu: &gpu
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            count: all
+            capabilities: [gpu]
+
+services:
+  vllm:
+    image: vllm/vllm-openai:v0.8.5   # CUDA 12.4 build (host driver 551)
+    <<: *gpu
+    shm_size: 8gb
+    ports: ["127.0.0.1:8000:8000"]
+    volumes: ["${HOME}/.cache/huggingface:/root/.cache/huggingface"]
+    environment:
+      HF_HUB_OFFLINE: "1"
+    command: >
+      --model Qwen/Qwen2.5-0.5B-Instruct
+      --served-model-name qwen-vllm
+      --gpu-memory-utilization 0.35
+      --max-model-len 4096
+      --port 8000
+
+  sglang:
+    image: lmsysorg/sglang:v0.4.6.post1-cu124   # CUDA 12.4 build (host driver 551)
+    <<: *gpu
+    shm_size: 8gb
+    ports: ["127.0.0.1:8001:30000"]
+    volumes: ["${HOME}/.cache/huggingface:/root/.cache/huggingface"]
+    command: >
+      python3 -m sglang.launch_server
+      --model-path Qwen/Qwen2.5-0.5B-Instruct
+      --served-model-name qwen-sglang
+      --mem-fraction-static 0.35
+      --context-length 4096
+      --host 0.0.0.0 --port 30000
+
+  litellm-db:
+    image: postgres:16
+    ports: ["127.0.0.1:5433:5432"]
+    environment:
+      POSTGRES_USER: litellm
+      POSTGRES_PASSWORD: litellm
+      POSTGRES_DB: litellm
+    volumes: ["litellm_pg:/var/lib/postgresql/data"]
+
+  portkey:
+    image: portkeyai/gateway:latest
+    ports: ["127.0.0.1:8787:8787"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+
+volumes:
+  litellm_pg:
